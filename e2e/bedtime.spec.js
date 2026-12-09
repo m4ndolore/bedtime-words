@@ -143,3 +143,37 @@ test('from other families: heart and add a shared one, then share our own throug
   ]);
   expect(saved.hearted).toEqual(['sub-1']);
 });
+
+test('another device: the link from the phone gives the desktop the same set', async ({ page, browser }) => {
+  // protects=phone and desktop show the same affirmations after one link; fails_when=the link is not made, does not import, or imports without asking; no_claim=real share sheets or iOS clipboard (a stubbed share captures the link)
+  await page.addInitScript(() => {
+    navigator.share = async ({ url }) => { window.sharedUrl = url; };
+  });
+  await page.goto('/');
+  await page.locator('#begin').click();
+  await page.locator('#add-more').click();
+  await page.locator('#writer-challenge').fill('When the night is dark,');
+  await page.locator('#writer-response').fill('our house is warm.');
+  await page.locator('#writer-submit').click();
+  await expect(page.locator('#adder-status')).toContainText('Added to the rotation');
+  await page.goto('/');
+  await expect(page.locator('#start-count')).toHaveText('4 affirmations tonight');
+  await page.locator('#open-settings').click();
+  await page.locator('#send-set').click();
+  await expect(page.locator('#device-status')).toHaveText('Open the link on your other device.');
+  const link = await page.evaluate(() => window.sharedUrl);
+  expect(link).toMatch(/\/#set=[\w-]+$/);
+
+  const desktop = await browser.newContext({ baseURL: 'http://127.0.0.1:4173' });
+  const other = await desktop.newPage();
+  let asked = '';
+  other.on('dialog', (dialog) => { asked = dialog.message(); dialog.accept(); });
+  await other.goto(link);
+  await expect(other.locator('#toast-text')).toHaveText('This device now has the same set.');
+  expect(asked).toBe('Use the set from your other device? Its 4 affirmations replace the 3 on this one.');
+  await expect(other.locator('#start-count')).toHaveText('4 affirmations tonight');
+  expect(new URL(other.url()).hash).toBe('');
+  const saved = await other.evaluate(() => JSON.parse(localStorage.getItem('bedtime-words-v1')));
+  expect(saved.own.map((item) => item.response)).toEqual(['our house is warm.']);
+  await desktop.close();
+});
