@@ -5,6 +5,7 @@
  * pool ids a family switched to the simpler wording; each choice lasts until they switch back.
  * Affirmations added from other families are kept as own copies (with `community` set to the
  * shared id) so they work offline; `hearted` remembers which shared ones this device hearted.
+ * `exportSet`/`importSet` carry the set (rotation, own, simple) to another device in a link.
  */
 (function (root) {
   'use strict';
@@ -188,6 +189,41 @@
         ensure();
         if (!data.hearted.includes(id)) data.hearted.push(id);
         write();
+      },
+
+      /* The parts of the set another device needs: no prefs, hearts or device id. */
+      exportSet() {
+        ensure();
+        return {
+          v: VERSION,
+          rotation: data.rotation.slice(),
+          own: data.own.map((item) => ({ ...item })),
+          simple: data.simple.slice(),
+        };
+      },
+
+      /* Replace this device's set with one from exportSet. Throws when it isn't a set. */
+      importSet(incoming) {
+        requirePool();
+        if (!incoming || incoming.v !== VERSION || !Array.isArray(incoming.rotation)) {
+          throw new Error("That link doesn't hold a set of affirmations.");
+        }
+        const own = Array.isArray(incoming.own)
+          ? incoming.own.filter(validOwn).map((item) => {
+            const copy = { id: item.id, ...fields(item) };
+            if (item.community) copy.community = String(item.community);
+            if (item.shared) copy.shared = true;
+            return copy;
+          })
+          : [];
+        data.own = own;
+        data.simple = Array.isArray(incoming.simple)
+          ? incoming.simple.filter((id) => typeof id === 'number')
+          : [];
+        const known = new Set(view().affirmations.map((item) => item.id));
+        data.rotation = incoming.rotation.filter((id, i, all) => known.has(id) && all.indexOf(id) === i);
+        write();
+        return view();
       },
 
       deleteOwn(id) {

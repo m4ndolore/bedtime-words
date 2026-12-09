@@ -154,3 +154,45 @@ test('community copies: adding a shared affirmation keeps one local copy, and sh
   assert.deepEqual(reloaded.hearted(), ['sub-1']);
   assert.equal(typeof reloaded.device, 'string');
 });
+
+test('another device: importing an exported set gives the same rotation, own and simple', async () => {
+  // protects=phone and desktop end up with the same set from one link; fails_when=export drops own text or simple choices, or import keeps the old set; no_claim=URL encoding (app.js handles that)
+  const phone = make(memoryStorage());
+  await phone.load();
+  const { added } = phone.addOwn({ challenge: 'We are', response: 'kind', category: 'Our Own' });
+  phone.setRotation([2, added.id, 5]);
+  const simpleId = POOL.affirmations.find((item) => item.simple).id;
+  phone.setSimple(simpleId, true);
+
+  const desktopStorage = memoryStorage();
+  const desktop = make(desktopStorage);
+  await desktop.load();
+  const view = desktop.importSet(JSON.parse(JSON.stringify(phone.exportSet())));
+  assert.deepEqual(view.rotation, [2, added.id, 5]);
+  assert.deepEqual(view.simple, [simpleId]);
+  assert.equal(view.affirmations.find((item) => item.id === added.id).response, 'kind');
+  assert.deepEqual(desktopStorage.dump(KEY).rotation, [2, added.id, 5]);
+  assert.equal(desktopStorage.dump(KEY).prefs.sound, true);
+});
+
+test('another device: a bad link changes nothing and unknown ids are dropped', async () => {
+  // protects=a mangled or hand-edited link can't break the set; fails_when=garbage is accepted or unknown ids reach the rotation; no_claim=links from a future store version
+  const storage = memoryStorage();
+  const store = make(storage);
+  await store.load();
+  assert.throws(() => store.importSet({ rotation: 'nope' }), /doesn't hold a set/);
+  assert.throws(() => store.importSet(null), /doesn't hold a set/);
+  assert.deepEqual(storage.dump(KEY).rotation, [1, 2, 3]);
+
+  const view = store.importSet({
+    v: 1,
+    rotation: [4, 999, 4, 'o-x', 'o-gone'],
+    own: [{ id: 'o-x', challenge: '  We   are ', response: 'brave', category: 'Made up' }, { id: 'bad' }],
+    simple: ['1'],
+  });
+  assert.deepEqual(view.rotation, [4, 'o-x']);
+  assert.deepEqual(view.simple, []);
+  const own = view.affirmations.find((item) => item.id === 'o-x');
+  assert.equal(own.challenge, 'We are');
+  assert.equal(own.category, 'Our Own');
+});

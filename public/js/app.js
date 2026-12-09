@@ -901,6 +901,64 @@
     });
   }
 
+  /* ---------- Same set on another device ---------- */
+
+  // The set rides in the URL fragment, which browsers never send to the server.
+  const SET_PREFIX = '#set=';
+
+  function encodeSet(set) {
+    const bytes = new TextEncoder().encode(JSON.stringify(set));
+    let binary = '';
+    for (const byte of bytes) binary += String.fromCharCode(byte);
+    return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+
+  function decodeSet(text) {
+    const binary = atob(text.replace(/-/g, '+').replace(/_/g, '/'));
+    const bytes = Uint8Array.from(binary, (ch) => ch.charCodeAt(0));
+    return JSON.parse(new TextDecoder().decode(bytes));
+  }
+
+  async function sendSet() {
+    const url = `${location.origin}/${SET_PREFIX}${encodeSet(store.exportSet())}`;
+    const status = $('device-status');
+    if (navigator.share) {
+      try {
+        await navigator.share({ title: 'Our bedtime words', url });
+        status.textContent = 'Open the link on your other device.';
+        return;
+      } catch (error) {
+        if (error.name === 'AbortError') return;
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(url);
+      status.textContent = 'Link copied. Open it on your other device.';
+    } catch (_) {
+      window.prompt('Copy this link and open it on your other device:', url);
+    }
+  }
+
+  function receiveSet() {
+    if (!location.hash.startsWith(SET_PREFIX)) return;
+    const encoded = location.hash.slice(SET_PREFIX.length);
+    history.replaceState(null, '', location.pathname + location.search);
+    let incoming;
+    try {
+      incoming = decodeSet(encoded);
+    } catch (_) {
+      toast("That link doesn't hold a set of affirmations.");
+      return;
+    }
+    const count = Array.isArray(incoming.rotation) ? incoming.rotation.length : 0;
+    const here = state.rotation.length;
+    if (!window.confirm(`Use the set from your other device? Its ${count} affirmations replace the ${here} on this one.`)) return;
+    if (change(() => accept(store.importSet(incoming)), toastStatus)) {
+      renderStart();
+      toast('This device now has the same set.');
+    }
+  }
+
   function init() {
     if (window.top !== window) document.documentElement.classList.add('framed');
     applyPrefs();
@@ -938,7 +996,12 @@
     $('writer-cancel').addEventListener('click', resetWriter);
     $('writer-delete').addEventListener('click', deleteOwn);
 
-    $('open-settings').addEventListener('click', () => { sound.unlock(); $('settings').showModal(); });
+    $('open-settings').addEventListener('click', () => {
+      sound.unlock();
+      $('device-status').textContent = '';
+      $('settings').showModal();
+    });
+    $('send-set').addEventListener('click', sendSet);
     bindToggle('opt-hide', 'hide');
     bindToggle('opt-shuffle', 'shuffle');
     bindToggle('opt-sound', 'sound');
@@ -971,7 +1034,8 @@
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible' && state.screen === 'start') load();
     });
-    load();
+    window.addEventListener('hashchange', receiveSet);
+    load().then(receiveSet);
     loadCommunity();
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
   }
