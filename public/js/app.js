@@ -3,7 +3,8 @@
  * category, or one the family writes), − takes the current one out of the rotation.
  * The ABC block swaps one affirmation to its simpler wording until the family switches back.
  * Families can share what they write; a maintainer approves each one before other families see
- * it under "From other families" in the + sheet.
+ * it under "From other families" in the + sheet. A family can connect their kitchen wall with the
+ * code it shows; every change to the set then reaches the wall (public/js/wall.js).
  */
 (() => {
   'use strict';
@@ -14,6 +15,7 @@
   const sound = window.BedtimeSound;
   const store = window.BedtimeStore;
   const validate = window.BedtimeValidate;
+  const wall = window.BedtimeWall;
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   const $ = (id) => document.getElementById(id);
 
@@ -76,6 +78,8 @@
     state.categories = payload.categories;
     state.rotation = payload.rotation;
     state.simple = new Set(payload.simple);
+    // Every change to the set comes through here, and so does each load: the wall catches up.
+    wall.schedule();
   }
 
   async function load() {
@@ -959,6 +963,50 @@
     }
   }
 
+  /* ---------- Kitchen wall ---------- */
+
+  const SENT_FORMAT = { weekday: 'short', hour: 'numeric', minute: '2-digit' };
+
+  function renderWall(status = wall.status()) {
+    $('wall-connect').hidden = status.paired;
+    $('wall-paired').hidden = !status.paired;
+    $('wall-sent').textContent = status.sending ? 'Sending…'
+      : status.sentAt ? `Last sent ${new Date(status.sentAt).toLocaleString([], SENT_FORMAT)}` : 'Not sent yet';
+    $('wall-send').disabled = status.sending;
+    const node = $('wall-status');
+    node.textContent = status.note || (status.lost ? "The wall needs reconnecting. Enter the new code shown on the wall." : '');
+    node.classList.toggle('error', Boolean(status.note || status.lost));
+  }
+
+  async function connectWall() {
+    const button = $('wall-connect-button');
+    button.disabled = true;
+    $('wall-status').textContent = 'Connecting…';
+    $('wall-status').classList.remove('error');
+    const result = await wall.claim($('wall-code').value);
+    button.disabled = false;
+    if (!result.ok) {
+      $('wall-status').textContent = result.message;
+      $('wall-status').classList.add('error');
+      return;
+    }
+    $('wall-code').value = '';
+    sound.bell(6, 0, 0.12);
+    renderWall();
+  }
+
+  async function stopWall() {
+    if (!window.confirm('Stop showing your affirmations on the kitchen wall? To show them again, connect with a new code from the wall.')) return;
+    const result = await wall.disconnect();
+    renderWall();
+    if (!result.ok) {
+      $('wall-status').textContent = result.message;
+      $('wall-status').classList.add('error');
+      return;
+    }
+    $('wall-status').textContent = 'Stopped. The wall no longer gets your set.';
+  }
+
   function init() {
     if (window.top !== window) document.documentElement.classList.add('framed');
     applyPrefs();
@@ -999,9 +1047,20 @@
     $('open-settings').addEventListener('click', () => {
       sound.unlock();
       $('device-status').textContent = '';
+      renderWall();
       $('settings').showModal();
     });
     $('send-set').addEventListener('click', sendSet);
+    $('wall-connect-button').addEventListener('click', connectWall);
+    // The settings sheet is a dialog form: Enter in the code box would close it instead.
+    $('wall-code').addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter') return;
+      event.preventDefault();
+      connectWall();
+    });
+    $('wall-send').addEventListener('click', () => wall.send({ force: true }));
+    $('wall-stop').addEventListener('click', stopWall);
+    window.addEventListener('bedtime-wall', (event) => { if ($('settings').open) renderWall(event.detail); });
     bindToggle('opt-hide', 'hide');
     bindToggle('opt-shuffle', 'shuffle');
     bindToggle('opt-sound', 'sound');

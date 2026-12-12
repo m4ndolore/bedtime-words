@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-const MIGRATION = ['0001_community.sql', '0002_channel_visits.sql']
+const MIGRATION = ['0001_community.sql', '0002_channel_visits.sql', '0003_wall_pairings.sql']
   .map((name) => readFileSync(fileURLToPath(new URL(`../migrations/${name}`, import.meta.url)), 'utf8'))
   .join('\n');
 

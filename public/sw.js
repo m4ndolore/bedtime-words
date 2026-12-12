@@ -1,11 +1,12 @@
 /* Caches the page shell so bedtime works offline after the first visit.
  * Bump CACHE on every release so phones pick up the new files. */
-const CACHE = 'bedtime-words-2026-12-08a';
+const CACHE = 'bedtime-words-2026-12-12a';
 const SHELL = [
   '/',
   '/css/app.css',
   '/js/sound.js',
   '/js/store.js',
+  '/js/wall.js',
   '/js/validate.js',
   '/js/app.js',
   '/pool.json',

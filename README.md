@@ -18,19 +18,34 @@ A family can share an affirmation they wrote. It goes to a maintainer by email; 
 
 Secrets: `TURNSTILE_SECRET`, `REVIEW_SECRET`, `RATE_SECRET`, `MODERATOR_EMAIL`, `MAINTAINERS`, `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD` (`wrangler secret put`). For local runs put test values in `.dev.vars` (Turnstile's always-pass test secret is `1x0000000000000000000000000000000AA`).
 
+## Kitchen wall
+
+A family can show their set on a wall display (a separate app). The wall asks this Worker for a pairing and shows a 6-character code; the phone enters it under Settings, "show on our kitchen wall". After that the phone sends the resolved set about 2 seconds after each change, and on open if it changed since the last send. Code in `src/wall.js` (Worker) and `public/js/wall.js` (phone). Table `wall_pairings` (`migrations/0003_wall_pairings.sql`).
+
+| Route | Who | Answer |
+|---|---|---|
+| `POST /api/wall/pairings` | wall, no auth, 10 per hour per connection | 201 `{pairing_id, code, expires_at, wall_token}`. Code: 6 of `ABCDEFGHJKMNPQRSTUVWXYZ23456789`, 15 minutes, single use |
+| `POST /api/wall/claim` `{code}` | phone, 20 tries per hour per connection | 200 `{pairing_id, phone_token}`; 404 `{error}` for a wrong, used or expired code. Case, spaces and dashes are ignored |
+| `PUT /api/wall/set` | `Authorization: Bearer <phone_token>` | 204. Body `{version: 1, items: [{key, category, challenge, response}]}`, 1 to 100 items in rotation order, oldest first and newest last, simpler wording already applied. Text trimmed and cut to 160, category up to 40, keys unique (`"12"` or `"o-…"`) |
+| `GET /api/wall/set` | `Authorization: Bearer <wall_token>` | 200 `{pairing_id, connected, updated_at, set}` with an `ETag`; send it back as `If-None-Match` to get 304 when nothing changed |
+| `DELETE /api/wall/pairing` | either token | 204; the pairing and its set are deleted |
+
+Unknown or ended tokens get 401. Every response is `Cache-Control: no-store`; there are no CORS headers. Bodies over 64 KB get 413, and POST/PUT bodies must be `application/json` (415). Only SHA-256 hashes of codes and tokens are stored. The daily cron deletes pairings whose code expired unclaimed.
+
 ## Layout
 
 | Path | What |
 |---|---|
 | `public/index.html` | The page |
 | `public/js/app.js` | Screens, + / −, writer, settings |
-| `public/js/store.js` | Browser storage: `load`, `setRotation`, `addOwn`, `updateOwn`, `deleteOwn`, prefs |
+| `public/js/store.js` | Browser storage: `load`, `setRotation`, `addOwn`, `updateOwn`, `deleteOwn`, prefs, the wall connection and `wallSet` |
+| `public/js/wall.js` | Sends the set to a connected kitchen wall |
 | `public/js/sound.js` | Pencil, bell and lullaby, synthesized with Web Audio |
 | `public/pool.json` | The built-in affirmations. Edit wording here. |
 | `public/words.html` (`/words`) | Every built-in affirmation on one page, for reading and review |
 | `public/js/validate.js` | Rules for shared text, used by the page and the Worker |
 | `public/admin.html` | Maintainer page (behind Cloudflare Access) |
-| `src/` | Worker: submissions, community list, hearts, review links, admin |
+| `src/` | Worker: submissions, community list, hearts, review links, admin, kitchen wall (`src/wall.js`) |
 | `public/sw.js` | Offline cache. Bump `CACHE` on every release. |
 | `public/_headers` | Response headers (CSP, no-cache for `sw.js` and `pool.json`) |
 
