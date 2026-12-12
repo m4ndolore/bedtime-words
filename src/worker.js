@@ -8,14 +8,16 @@
  *   POST /api/review/<token>     approve or reject from that page
  *   /admin, /api/admin/*         maintainers only, behind Cloudflare Access
  *   GET  /go/<channel>           count a visit from a shared link, then go home
+ *   /api/wall/*                  a family's phone sends its set to their kitchen wall (src/wall.js)
  */
 import pool from '../public/pool.json' with { type: 'json' };
 import validate from '../public/js/validate.js';
 import { signReview, verifyReview, hashKey } from './token.js';
 import { maintainer } from './access.js';
+import { wallRoute, purgeWall } from './wall.js';
 
 const CATEGORIES = [...pool.categories.map((category) => category.name), 'Our Own'];
-const LIMITS = { submit: 20, heart: 120 };
+const LIMITS = { submit: 20, heart: 120, wallPair: 10, wallClaim: 20, wallSet: 240 };
 const HOUR = 3600;
 const KEEP_CONTACT_DAYS = 90;
 const CHANNEL = /^[a-z0-9-]{1,32}$/;
@@ -259,11 +261,12 @@ async function go(request, env, channel, now) {
   return new Response(null, { status: 302, headers: { Location: '/', 'Cache-Control': 'no-store' } });
 }
 
-/* Daily: forget contacts 90 days after a decision, and drop old rate-limit windows. */
+/* Daily: forget contacts 90 days after a decision, unclaimed wall codes, and old rate-limit windows. */
 export async function purge(env, now) {
   const cutoff = new Date(now - KEEP_CONTACT_DAYS * 86400 * 1000).toISOString();
   await env.DB.prepare('UPDATE submissions SET contact = NULL WHERE contact IS NOT NULL AND decided_at IS NOT NULL AND decided_at < ?1')
     .bind(cutoff).run();
+  await purgeWall(env, now);
   await env.DB.prepare('DELETE FROM rate_counts WHERE window < ?1').bind(Math.floor(now / 1000 / HOUR) - 1).run();
 }
 
@@ -276,6 +279,8 @@ export async function route(request, env, ctx, now = Date.now()) {
   if (path.startsWith('/api/review/') && request.method === 'POST') {
     return reviewDecision(request, env, path.slice('/api/review/'.length), now);
   }
+  const wall = wallRoute(request, env, path, now, { json, overLimit });
+  if (wall) return wall;
   if (env.COMMUNITY_ENABLED !== 'true') return json({ error: 'Not found.' }, 404);
   if (path === '/api/submissions' && request.method === 'POST') return submit(request, env, ctx, now);
   if (path === '/api/community' && request.method === 'GET') return community(env);
