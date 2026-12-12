@@ -177,3 +177,104 @@ test('another device: the link from the phone gives the desktop the same set', a
   expect(saved.own.map((item) => item.response)).toEqual(['our house is warm.']);
   await desktop.close();
 });
+
+test('kitchen wall: connect with the code, the set goes to the wall, a change follows, and stop forgets the token', async ({ page }) => {
+  // protects=pair then push from the phone (contract 2, 3, 5); fails_when=the claim or PUT bodies are wrong, the token is missing from the header, a change is not sent, an unchanged set is re-sent on open, the token survives "Stop", or Enter in the code box closes Settings; no_claim=the real Worker (mocked here; tests/wall.test.mjs covers it) and the wall display
+  const TOKEN = 'P'.repeat(43);
+  const sent = { claims: [], sets: [], deletes: [] };
+  await page.route('**/api/wall/claim', (route) => {
+    const body = route.request().postDataJSON();
+    sent.claims.push(body);
+    if (body.code !== 'ABC234') return route.fulfill({ status: 404, json: { error: 'no' } });
+    return route.fulfill({ json: { pairing_id: 'pair-1', phone_token: TOKEN } });
+  });
+  await page.route('**/api/wall/set', (route) => {
+    sent.sets.push({ auth: route.request().headers().authorization, body: route.request().postDataJSON() });
+    return route.fulfill({ status: 204 });
+  });
+  await page.route('**/api/wall/pairing', (route) => {
+    sent.deletes.push(route.request().headers().authorization);
+    return route.fulfill({ status: 204 });
+  });
+
+  await page.goto('/');
+  await page.locator('#open-settings').click();
+  await expect(page.locator('#wall-paired')).toBeHidden();
+  await page.locator('#wall-code').fill('zzz 999');
+  await page.locator('#wall-connect-button').click();
+  await expect(page.locator('#wall-status')).toHaveText("That code didn't match. Check the code on the wall and try again.");
+
+  await page.locator('#wall-code').fill('abc 234');
+  await page.locator('#wall-code').press('Enter');
+  await expect(page.locator('#settings')).toBeVisible();
+  await expect(page.locator('#wall-paired')).toBeVisible();
+  await expect(page.locator('.wall-state')).toHaveText('Showing on the kitchen wall');
+  await expect(page.locator('#wall-sent')).toContainText('Last sent');
+  expect(sent.claims.at(-1)).toEqual({ code: 'ABC234' });
+  expect(sent.sets).toHaveLength(1);
+  expect(sent.sets[0].auth).toBe(`Bearer ${TOKEN}`);
+  expect(sent.sets[0].body).toEqual({
+    version: 1,
+    items: [
+      { key: '1', category: 'Confidence', challenge: 'I can do', response: 'hard things.' },
+      { key: '2', category: 'Confidence', challenge: 'I believe', response: 'in myself.' },
+      { key: '3', category: 'Confidence', challenge: 'I am capable of anything', response: 'I put my mind to.' },
+    ],
+  });
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('bedtime-words-v1')));
+  expect(saved.wall.token).toBe(TOKEN);
+  await page.locator('#settings .sheet-head button').click();
+
+  // A change on the phone reaches the wall about 2 seconds later, with simpler words applied.
+  await page.locator('#begin').click();
+  for (let i = 0; i < 4; i += 1) await page.locator('#screen-card .half--challenge').click();
+  await expect(page.locator('#challenge')).toHaveText('I am capable of anything');
+  await page.locator('#wording').click();
+  await page.locator('#add-more').click();
+  await page.locator('#writer-challenge').fill('When the night is dark,');
+  await page.locator('#writer-response').fill('our house is warm.');
+  await page.locator('#writer-submit').click();
+  await expect.poll(() => sent.sets.length, { timeout: 6000 }).toBe(2);
+  const items = sent.sets[1].body.items;
+  expect(items.map((item) => [item.challenge, item.response])).toEqual([
+    ['I can do', 'hard things.'], ['I believe', 'in myself.'], ['I can', 'do it.'], ['When the night is dark,', 'our house is warm.'],
+  ]);
+  expect(items[3].key).toMatch(/^o-/);
+
+  // Opening the app again with nothing changed sends nothing.
+  await page.reload();
+  await expect(page.locator('#start-count')).toHaveText('4 affirmations tonight');
+  await page.waitForTimeout(2500);
+  expect(sent.sets).toHaveLength(2);
+
+  page.on('dialog', (dialog) => dialog.accept());
+  await page.locator('#open-settings').click();
+  await page.locator('#wall-stop').click();
+  await expect(page.locator('#wall-status')).toHaveText('Stopped. The wall no longer gets your set.');
+  await expect(page.locator('#wall-connect')).toBeVisible();
+  expect(sent.deletes).toEqual([`Bearer ${TOKEN}`]);
+  const after = await page.evaluate(() => JSON.parse(localStorage.getItem('bedtime-words-v1')));
+  expect(after.wall).toBeNull();
+});
+
+test('kitchen wall: when the wall has ended the connection, the phone says to reconnect and keeps working', async ({ page }) => {
+  // protects=401 handling on open; fails_when=the token is kept, the message is missing, or bedtime breaks; no_claim=why the wall disconnected
+  await page.addInitScript(() => {
+    if (localStorage.getItem('bedtime-words-v1')) return;
+    localStorage.setItem('bedtime-words-v1', JSON.stringify({
+      version: 1, rotation: [1, 2], own: [], simple: [], hearted: [], prefs: {}, device: 'dev-1',
+      wall: { pairing: 'pair-1', token: 'Q'.repeat(43), sentAt: null, sent: null },
+    }));
+  });
+  await page.route('**/api/wall/set', (route) => route.fulfill({ status: 401, json: { error: 'gone' } }));
+  await page.goto('/');
+  await expect(page.locator('#start-count')).toHaveText('2 affirmations tonight');
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('bedtime-words-v1')).wall), { timeout: 6000 })
+    .toEqual({ lost: true });
+  await page.locator('#open-settings').click();
+  await expect(page.locator('#wall-status')).toHaveText('The wall needs reconnecting. Enter the new code shown on the wall.');
+  await expect(page.locator('#wall-connect')).toBeVisible();
+  await page.locator('#settings .sheet-head button').click();
+  await page.locator('#begin').click();
+  await expect(page.locator('#challenge')).toHaveText('I can do');
+});

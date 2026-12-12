@@ -269,7 +269,7 @@
     </form>
   </dialog>
 
-  <dialog id="settings" class="sheet" aria-labelledby="settings-title">
+  <dialog id="settings" class="sheet sheet--tall" aria-labelledby="settings-title">
     <form method="dialog" class="sheet-body">
       <div class="sheet-head">
         <h2 id="settings-title">settings</h2>
@@ -283,7 +283,24 @@
       <button type="button" id="open-editor" class="wide-button">Change the rotation</button>
       <button type="button" id="send-set" class="wide-button">Use this set on another device</button>
       <p class="sheet-note" id="device-status" role="status"></p>
-      <p class="sheet-note">Your set, your own affirmations and these settings stay in this browser. The link for another device carries your set inside it, so this site never sees it.</p>
+      <section class="wall" aria-labelledby="wall-title">
+        <h3 id="wall-title" class="pool-title">show on our kitchen wall</h3>
+        <div id="wall-connect" class="wall-connect">
+          <label class="field"><span>Code shown on the wall</span>
+            <input id="wall-code" maxlength="9" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" enterkeyhint="go" placeholder="ABC234"></label>
+          <button type="button" id="wall-connect-button" class="wide-button">Connect</button>
+        </div>
+        <div id="wall-paired" class="wall-paired" hidden>
+          <p class="wall-state">Showing on the kitchen wall</p>
+          <p id="wall-sent" class="sheet-note"></p>
+          <div class="writer-actions">
+            <button type="button" id="wall-stop" class="text-button text-button--danger">Stop showing on the wall</button>
+            <button type="button" id="wall-send" class="wide-button">Send now</button>
+          </div>
+        </div>
+        <p id="wall-status" class="editor-status" role="status"></p>
+      </section>
+      <p class="sheet-note">Your set, your own affirmations and these settings stay in this browser. The link for another device carries your set inside it, so this site never sees it. A connected kitchen wall gets your set's words through this site until you stop it.</p>
       <p class="sheet-note credits"><a href="/words">All the words</a> · <a href="/credits">Credits</a> · <a href="/privacy">Privacy</a></p>
     </form>
   </dialog>
@@ -317,6 +334,7 @@
 
   <script src="/js/sound.js" defer></script>
   <script src="/js/store.js" defer></script>
+  <script src="/js/wall.js" defer></script>
   <script src="/js/validate.js" defer></script>
   <script src="/js/app.js" defer></script>
 </body>

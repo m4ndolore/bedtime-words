@@ -6,6 +6,10 @@
  * Affirmations added from other families are kept as own copies (with `community` set to the
  * shared id) so they work offline; `hearted` remembers which shared ones this device hearted.
  * `exportSet`/`importSet` carry the set (rotation, own, simple) to another device in a link.
+ * `wall` holds the kitchen-wall connection: the pairing id, the phone token, when the set was
+ * last sent and a fingerprint of what was sent. It never leaves this browser except as the
+ * Authorization header to /api/wall/*; exportSet leaves it out. `wallSet` is the resolved set
+ * the wall shows: rotation order (oldest first, newest last), simpler wording applied.
  */
 (function (root) {
   'use strict';
@@ -16,6 +20,31 @@
   const OWN = { name: 'Our Own', description: 'Affirmations we wrote' };
   const DEFAULT_ROTATION = [1, 2, 3];
   const DEFAULT_PREFS = { hide: true, shuffle: false, sound: true, music: true, night: null };
+  const WALL_MAX = 100;
+
+  /* FNV-1a over the JSON: enough to tell whether the set changed since the last send. */
+  function fingerprint(value) {
+    const text = JSON.stringify(value);
+    let hash = 0x811c9dc5;
+    for (let i = 0; i < text.length; i += 1) {
+      hash ^= text.charCodeAt(i);
+      hash = Math.imul(hash, 0x01000193);
+    }
+    return `${text.length}:${(hash >>> 0).toString(36)}`;
+  }
+
+  /* Only a well-formed connection survives a reload; `lost` remembers that the wall dropped it. */
+  function readWall(wall) {
+    if (!wall || typeof wall !== 'object') return null;
+    if (wall.lost === true) return { lost: true };
+    if (typeof wall.pairing !== 'string' || typeof wall.token !== 'string' || !wall.token) return null;
+    return {
+      pairing: wall.pairing,
+      token: wall.token,
+      sentAt: typeof wall.sentAt === 'string' ? wall.sentAt : null,
+      sent: typeof wall.sent === 'string' ? wall.sent : null,
+    };
+  }
 
   function createStore({ storage, fetchPool, uuid }) {
     let pool = null;
@@ -31,6 +60,7 @@
         hearted: [],
         prefs: { ...DEFAULT_PREFS },
         device: uuid(),
+        wall: null,
       };
     }
 
@@ -48,6 +78,7 @@
           hearted: Array.isArray(parsed.hearted) ? parsed.hearted.filter((id) => typeof id === 'string') : [],
           prefs: { ...DEFAULT_PREFS, ...(parsed.prefs || {}) },
           device: typeof parsed.device === 'string' ? parsed.device : uuid(),
+          wall: readWall(parsed.wall),
         };
       } catch (_) {
         return null;
@@ -98,6 +129,18 @@
         rotation: data.rotation.filter((id, i, all) => ids.has(id) && all.indexOf(id) === i),
         simple: data.simple.filter((id) => ids.has(id)),
       };
+    }
+
+    function resolvedSet() {
+      const current = view();
+      const byId = new Map(current.affirmations.map((item) => [item.id, item]));
+      const simple = new Set(current.simple);
+      const items = current.rotation.slice(-WALL_MAX).map((id) => {
+        const item = byId.get(id);
+        const words = item.simple && simple.has(id) ? item.simple : item;
+        return { key: String(id), category: item.category, challenge: words.challenge, response: words.response };
+      });
+      return { version: 1, items };
     }
 
     function requirePool() {
@@ -224,6 +267,55 @@
         data.rotation = incoming.rotation.filter((id, i, all) => known.has(id) && all.indexOf(id) === i);
         write();
         return view();
+      },
+
+      /* The set as the wall shows it: rotation order, own affirmations included, simpler wording
+         where the family chose it. Past 100, the newest 100 are sent. */
+      wallSet() {
+        requirePool();
+        return resolvedSet();
+      },
+
+      /* {paired, lost, pairing, sentAt, pending}. pending: the set changed since the last send. */
+      wall() {
+        ensure();
+        const wall = data.wall;
+        if (!wall || wall.lost) return { paired: false, lost: Boolean(wall && wall.lost) };
+        return {
+          paired: true,
+          lost: false,
+          pairing: wall.pairing,
+          sentAt: wall.sentAt,
+          pending: Boolean(pool) && wall.sent !== fingerprint(resolvedSet()),
+        };
+      },
+
+      wallToken() {
+        ensure();
+        return data.wall && data.wall.token ? data.wall.token : null;
+      },
+
+      connectWall(pairing, token) {
+        ensure();
+        if (typeof pairing !== 'string' || typeof token !== 'string' || !token) throw new Error('The wall did not answer properly.');
+        data.wall = { pairing, token, sentAt: null, sent: null };
+        write();
+      },
+
+      /* Remember what reached the wall, so an unchanged set is not sent again. */
+      markWallSent(set, at) {
+        ensure();
+        if (!data.wall || !data.wall.token) return;
+        data.wall.sent = fingerprint(set);
+        data.wall.sentAt = at;
+        write();
+      },
+
+      /* Drop the token. lost: the wall ended the connection, so say it needs reconnecting. */
+      forgetWall({ lost = false } = {}) {
+        ensure();
+        data.wall = lost ? { lost: true } : null;
+        write();
       },
 
       deleteOwn(id) {

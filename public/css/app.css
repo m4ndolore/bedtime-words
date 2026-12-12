@@ -583,6 +583,14 @@ dialog.sheet[open] { animation: sheet-in 280ms var(--ease-out); }
 .text-button--danger { color: var(--red); margin-right: auto; }
 .pick-buttons { display: flex; flex-direction: column; gap: 6px; }
 
+/* Kitchen wall: a code to connect, or the connection and its last send. */
+.wall { display: grid; gap: 10px; padding-top: 6px; border-top: 1.5px dashed var(--soft); }
+.wall .pool-title { margin: 0; }
+.wall-connect { display: grid; grid-template-columns: 1fr auto; align-items: end; gap: 8px; }
+.wall-connect input { text-transform: uppercase; letter-spacing: .12em; }
+.wall-paired { display: grid; gap: 6px; }
+.wall-state { margin: 0; font-size: 1rem; font-weight: 600; color: var(--blue); }
+
 /* ---------- The whale ---------- */
 
 .whale-scene { margin: 4px 0 0; display: grid; justify-items: center; gap: 2px; }
